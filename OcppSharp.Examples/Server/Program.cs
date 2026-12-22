@@ -33,6 +33,26 @@ public class Program
         // You can support multiple protocol versions at once. Be sure to add the corresponding handlers.
         await using OcppSharpServer server = new("/ocpp", [ProtocolVersion.OCPP16], port, loggerFactory);
 
+        // any message that does not have a dedicated handler can be processed by a default handler
+        // this is optional
+        server.SetDefaultHandler((server, sender, request) =>
+        {
+            // request can be any valid message type
+            if (request is DataTransferRequest dataTransfer)
+            {
+                // ...
+                return new DataTransferResponse();
+            }
+
+            // or access the OCPP type name
+            string messageType = request.FullRequest!.MessageType;
+
+            throw new NotImplementedException();
+        });
+
+        // or remove it again
+        server.RemoveDefaultHandler();
+
         server.RegisterHandler<BootNotificationRequest>((server, sender, request) =>
         {
             Console.WriteLine($"Received BootNotification! (Message ID = {request.FullRequest!.MessageId})");

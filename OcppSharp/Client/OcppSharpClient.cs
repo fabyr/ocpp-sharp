@@ -50,6 +50,7 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
     public event RequestHandlerDelegate? RequestSent;
     public event EventHandler? Closed;
 
+    public ClientRequestHandler? DefaultHandler { get; protected set; }
     protected readonly List<ClientRequestHandler> handlers = [];
 
     protected delegate void ResponseHandlerDelegateInternal(OcppSharpClient client, Response response);
@@ -318,6 +319,45 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Sets the default handler for all OCPP-Requests that don't have an explicitly registered handler.
+    /// <para>
+    /// If a message is processed by a dedicated handler, this default handler won't be called for that message.
+    /// It only handles all other messages that do not have an explicit handler.
+    /// </para>
+    /// <para>
+    /// Note: This replaces an existing default handler if one has already been set.
+    /// </para>
+    /// </summary>
+    /// <remarks>
+    /// By default, no such handler is set. If no default handler is present and an OCPP-Request
+    /// with no matching explicit handler is received, and exception is thrown internally.
+    /// </remarks>
+    /// <param name="handler">The handler to be executed upon receival of all requests.</param>
+    /// <returns>A reference to the created <see cref="ClientRequestHandler"/>.</returns>
+    public virtual ClientRequestHandler SetDefaultHandler(RequestPayloadHandlerDelegate handler)
+    {
+        return DefaultHandler = new(null, handler);
+    }
+
+    /// <inheritdoc cref="SetDefaultHandler(RequestPayloadHandlerDelegate)"/>
+    public virtual ClientRequestHandler SetDefaultHandler(RequestPayloadHandlerDelegateAsync handler)
+    {
+        return DefaultHandler = new(null, handler);
+    }
+
+    /// <summary>
+    /// Removes the default handler.
+    /// </summary>
+    /// <returns>A reference to the old, now removed, handler, if any was present. Otherwise <c>null</c>.</returns>
+    public virtual ClientRequestHandler? RemoveDefaultHandler()
+    {
+        ClientRequestHandler? oldReference = DefaultHandler;
+        DefaultHandler = null;
+
+        return oldReference;
+    }
+
+    /// <summary>
     /// Registers a handler to this client instance for a specific type of OCPP-Request.
     /// </summary>
     /// <param name="payloadType">The type of request the handler is supposed to process. Must be a derived class of <see cref="RequestPayload"/>.</param>
@@ -339,7 +379,12 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc cref="RegisterHandler(Type, RequestPayloadHandlerDelegate)"/>
+    [Obsolete($"Use {nameof(RegisterHandler)} instead.")]
     public virtual ClientRequestHandler RegisterAsyncHandler(Type payloadType, RequestPayloadHandlerDelegateAsync handler)
+        => RegisterHandler(payloadType, handler);
+
+    /// <inheritdoc cref="RegisterHandler(Type, RequestPayloadHandlerDelegate)"/>
+    public virtual ClientRequestHandler RegisterHandler(Type payloadType, RequestPayloadHandlerDelegateAsync handler)
     {
         if (CheckBeforeRegisteringHandler(payloadType))
         {
@@ -367,9 +412,14 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc cref="RegisterHandler{T}(RequestPayloadHandlerDelegateGeneric{T})"/>
+    [Obsolete($"Use {nameof(RegisterHandler)}<T> instead.")]
     public virtual ClientRequestHandler RegisterAsyncHandler<T>(RequestPayloadHandlerDelegateGenericAsync<T> handler) where T : RequestPayload
+        => RegisterHandler<T>(handler);
+
+    /// <inheritdoc cref="RegisterHandler{T}(RequestPayloadHandlerDelegateGeneric{T})"/>
+    public virtual ClientRequestHandler RegisterHandler<T>(RequestPayloadHandlerDelegateGenericAsync<T> handler) where T : RequestPayload
     {
-        return RegisterAsyncHandler(typeof(T), (server, request) =>
+        return RegisterHandler(typeof(T), (server, request) =>
         {
             return handler(server, (T)request);
         });
@@ -386,7 +436,7 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
     /// <para>This method also returns false if no handler was found.</para>
     /// <para>Or if the handler reference doesn't originate from a call to <see cref="RegisterHandler"/> or <see cref="RegisterHandler{T}"/>.</para>
     /// </returns>
-    public virtual void UnregisterHandler(ClientRequestHandler handler) => handlers.Remove(handler);
+    public virtual bool UnregisterHandler(ClientRequestHandler handler) => handlers.Remove(handler);
 
     /// <summary>
     /// Sends a request to server and returns the answer.
@@ -470,7 +520,7 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         if (response == null)
-            throw new TimeoutException($"Station did not answer back within {timeoutMs}ms");
+            throw new TimeoutException($"Got no answer within {timeoutMs}ms");
 
         return response;
     }
@@ -491,8 +541,11 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
             throw new InvalidOperationException($"Received an OCPP-Message of type '{payloadType.Name}', which cannot be received by a client (charge point) as per the OCPP-Specification.");
 
         string? messageTypeName = OcppMessageAttribute.GetMessageIdentifier(payloadType);
-        ClientRequestHandler? handler = handlers.FirstOrDefault(x => x.OnType == payloadType)
-            ?? throw new KeyNotFoundException($"No handler registered for {messageTypeName}.");
+        ClientRequestHandler? handler = handlers.FirstOrDefault(
+            x => x!.OnType == payloadType,
+            DefaultHandler
+        ) ?? throw new KeyNotFoundException($"No handler registered for '{messageTypeName}' and no default handler exists.");
+
         return await handler.HandleAsync(this, payload);
     }
 
@@ -519,7 +572,6 @@ public class OcppSharpClient : IAsyncDisposable, IDisposable
                 RequestReceived?.Invoke(this, request);
 
                 Type payloadType = request.Payload!.GetType();
-                ClientRequestHandler? handler = handlers.FirstOrDefault(x => x.OnType == payloadType);
 
                 string? messageTypeName = OcppMessageAttribute.GetMessageIdentifier(payloadType);
 

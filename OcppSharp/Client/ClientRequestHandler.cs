@@ -4,10 +4,10 @@ namespace OcppSharp.Client;
 
 public class ClientRequestHandler
 {
-    public Type OnType { get; }
+    public Type? OnType { get; }
     public RequestPayloadHandlerDelegateAsync Handler { get; }
 
-    public ClientRequestHandler(Type payloadType, RequestPayloadHandlerDelegate handler)
+    public ClientRequestHandler(Type? payloadType, RequestPayloadHandlerDelegate handler)
     {
         OnType = payloadType;
         Handler = (client, request) =>
@@ -16,7 +16,7 @@ public class ClientRequestHandler
         };
     }
 
-    public ClientRequestHandler(Type payloadType, RequestPayloadHandlerDelegateAsync handlerAsync)
+    public ClientRequestHandler(Type? payloadType, RequestPayloadHandlerDelegateAsync handlerAsync)
     {
         OnType = payloadType;
         Handler = handlerAsync;
